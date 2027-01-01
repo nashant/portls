@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PorTLS: device certificates</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.5 system-ui,sans-serif}
+body{max-width:46rem;margin:0 auto;padding:1rem}
+h1{font-size:1.4rem}h2{font-size:1.1rem;margin-top:2rem}
+label{display:block;margin:.8rem 0 .2rem;font-weight:600}
+input[type=text],select{width:100%;box-sizing:border-box;padding:.5rem;font:inherit}
+button{font:inherit;padding:.5rem 1rem;margin-top:1rem}
+.msg{padding:.6rem .8rem;border:1px solid;border-radius:.3rem}
+.hint,.meta{font-size:.85rem;opacity:.75}
+.dev{border-top:1px solid #8886;padding:.7rem 0}
+.dev strong{font-size:1.05rem}
+.tag{font-size:.75rem;border:1px solid;border-radius:.3rem;padding:0 .3rem;margin-left:.4rem}
+code{word-break:break-all}
+details button{margin-top:.4rem}
+</style>
+<h1>Device certificates</h1>
+<p class="meta">Signed in as {{.User}}. A device needs a certificate from this page to reach the protected hosts.</p>
+{{- if .Error}}
+<p class="msg" role="alert"><strong>Not done.</strong> {{.Error}}</p>
+{{- end}}
+{{- if .Message}}
+<p class="msg" role="status">{{.Message}}</p>
+{{- end}}
+<h2>Enrol this device</h2>
+<form method="post" action="/enrol" autocomplete="off">
+<label for="name">Device name</label>
+<input type="text" id="name" name="name" required maxlength="64" value="{{.Name}}">
+<label for="password">File password</label>
+<input type="text" id="password" name="password" required minlength="{{.MinPassword}}" maxlength="{{.MaxPassword}}" value="{{.Password}}" spellcheck="false" autocapitalize="off">
+<p class="hint">The device asks for this password when it imports the file. Note it before you download: it is not shown again.</p>
+<label for="format">File encryption</label>
+<select id="format" name="format">
+<option value="modern"{{if not .Legacy}} selected{{end}}>Modern (AES-256)</option>
+<option value="legacy"{{if .Legacy}} selected{{end}}>Legacy (triple DES, for older devices)</option>
+</select>
+<p class="hint">If the device rejects the file or the password, revoke the certificate and enrol again with Legacy.</p>
+<button>Create and download</button>
+<p class="hint">The private key is made here, sent once in the download and not kept. Reload this page after the download to see the new device below.</p>
+</form>
+<h2>Trusted certificates</h2>
+{{- if not .Entries}}
+<p>The bundle is empty.</p>
+{{- end}}
+{{- range .Entries}}
+<div class="dev"><strong>{{if .Device}}{{.Name}}{{else}}Not issued here{{end}}</strong>{{if .Expired}}<span class="tag">expired</span>{{end}}
+<div class="meta">{{if .Device}}Enrolled by {{.Owner}} on {{.Created}}. {{end}}Expires {{.Expires}}.<br>{{.Subject}} · SHA-256 <code>{{.Fingerprint}}</code></div>
+{{- if .Device}}
+<details><summary>Revoke</summary><form method="post" action="/revoke">
+<input type="hidden" name="fingerprint" value="{{.Fingerprint}}">
+<button>Revoke {{.Name}} now</button></form></details>
+{{- else if .Expired}}
+<div class="meta">An expired certificate cannot authenticate. This one keeps the bundle from ever being empty.</div>
+{{- end}}
+</div>
+{{- end}}

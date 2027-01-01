@@ -1,0 +1,7 @@
+.git/
+.github/
+*_test.go
+testdata/
+cover.out
+README.md
+renovate.json
