@@ -35,6 +35,7 @@ type request struct {
 	form         url.Values
 	users        []string // X-Auth-Request-Email values; nil means the test user
 	origin       *string  // nil means the site's own origin
+	site         string   // Sec-Fetch-Site; empty means a browser that does not send it
 }
 
 // reply is what came back, with the body already read and closed.
@@ -59,6 +60,9 @@ func (s *site) do(r request) (reply, string) {
 	}
 	for _, user := range r.users {
 		req.Header.Add(userHeader, user)
+	}
+	if r.site != "" {
+		req.Header.Set("Sec-Fetch-Site", r.site)
 	}
 	if r.form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -181,14 +185,44 @@ func TestPageOfAnEmptyBundle(t *testing.T) {
 }
 
 func TestPostNeedsTheSameOrigin(t *testing.T) {
-	s := newSite(t)
-	for _, origin := range []string{"", "https://other.example", testOrigin + ".evil.example", "null"} {
-		response, _ := s.do(request{method: http.MethodPost, path: "/enrol", form: enrolForm("Phone"), origin: &origin})
-		if response.StatusCode != http.StatusForbidden {
-			t.Errorf("origin %q answered %d, want 403", origin, response.StatusCode)
+	null, own := "null", testOrigin
+	for name, c := range map[string]struct {
+		origin *string
+		site   string
+		status int
+	}{
+		"no headers at all":                 {new(""), "", http.StatusForbidden},
+		"another origin":                    {new("https://other.example"), "", http.StatusForbidden},
+		"a longer host":                     {new(testOrigin + ".evil.example"), "", http.StatusForbidden},
+		"null origin, old browser":          {&null, "", http.StatusForbidden},
+		"own origin, old browser":           {&own, "", http.StatusOK},
+		"browser says cross-site":           {&own, "cross-site", http.StatusForbidden},
+		"browser says same-site":            {&own, "same-site", http.StatusForbidden},
+		"browser says none":                 {&own, "none", http.StatusForbidden},
+		"browser says same-origin":          {&own, "same-origin", http.StatusOK},
+		"same-origin with a null origin":    {&null, "same-origin", http.StatusOK},
+		"same-origin without origin header": {new(""), "same-origin", http.StatusOK},
+	} {
+		s := newSite(t)
+		response, _ := s.do(request{method: http.MethodPost, path: "/enrol", form: enrolForm("Phone"), origin: c.origin, site: c.site})
+		if response.StatusCode != c.status {
+			t.Errorf("%s: answered %d, want %d", name, response.StatusCode, c.status)
+		}
+		if _, writes := s.store.snapshot(); (writes == 1) != (c.status == http.StatusOK) {
+			t.Errorf("%s: the bundle was written %d times", name, writes)
 		}
 	}
-	s.wantWrites(0)
+}
+
+// A form post's Origin is "null" when its page was served with no-referrer.
+func TestPagesLetTheBrowserSendItsOrigin(t *testing.T) {
+	s := newSite(t)
+	for _, path := range []string{"/", "/healthz", "/nope"} {
+		response, _ := s.get(path)
+		if got := response.Header.Get("Referrer-Policy"); got != "same-origin" {
+			t.Errorf("%s: Referrer-Policy = %q, want same-origin", path, got)
+		}
+	}
 }
 
 func TestEnrolDownloadsTheKeyAndStoresOnlyTheCertificate(t *testing.T) {

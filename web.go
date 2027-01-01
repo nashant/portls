@@ -151,7 +151,7 @@ func (a *app) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A login cookie shared across sibling hosts would let another site there post here.
-	if r.Header.Get("Origin") != a.origin {
+	if !sameOrigin(r, a.origin) {
 		text(w, http.StatusForbidden, "Cross-site request refused.")
 		return
 	}
@@ -218,6 +218,17 @@ func (a *app) postRevoke(w http.ResponseWriter, r *http.Request, data pageData, 
 		Message: removed.name + " is revoked. Traefik refuses new connections from it once it has reloaded the bundle.",
 	})
 	return nil
+}
+
+// sameOrigin reports whether a browser made the request from this site's own
+// pages. Sec-Fetch-Site is the browser's own verdict and page script cannot
+// set it. Browsers without it are judged by Origin, which is "null" when the
+// page's Referrer-Policy is no-referrer, so the pages send same-origin.
+func sameOrigin(r *http.Request, origin string) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
+		return site == "same-origin"
+	}
+	return r.Header.Get("Origin") == origin
 }
 
 // signedInUser is the person the forward-auth proxy reported. The header must
@@ -305,7 +316,7 @@ func send(w http.ResponseWriter, status int, contentType string, body []byte) {
 	h.Set("Content-Type", contentType)
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Referrer-Policy", "same-origin") // no-referrer would turn a form post's Origin into "null"
 	h.Set("Content-Security-Policy", contentCSP)
 	w.WriteHeader(status)
 	_, _ = w.Write(body) // the client has gone; nothing to do
